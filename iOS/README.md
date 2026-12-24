@@ -1,8 +1,13 @@
-# Type4Me 手机版（测试中）
+# Type4Me 手机版
 
 iPhone 上的 Type4Me 是一个语音键盘：在输入框切到 Type4Me 键盘，按住说话，松手出字。可以用模式拨盘切换模式、左滑取消或右滑锁定录音，并使用智能感知、选中纠正、热词和片段替换。
 
-手机版已开放 TestFlight 公开测试，直接在 iPhone 上打开 [https://testflight.apple.com/join/57f5897s](https://testflight.apple.com/join/57f5897s) 安装即可；App Store 上架情况以实际页面为准。想自己编译的话，按下面的步骤用 Xcode 装到 iPhone 上。
+安装（需要 iOS 26）：
+
+- **中国大陆、欧盟地区**：当地 App Store 暂未上架，用 TestFlight 安装。先在 iPhone 上装好 [TestFlight](https://apps.apple.com/cn/app/testflight/id899247664)，再用 Safari 打开 [https://testflight.apple.com/join/57f5897s](https://testflight.apple.com/join/57f5897s)，按提示接受并安装。链接是公开的，不需要邀请码；在微信里点开的话，先选「在 Safari 中打开」。
+- **其他国家和地区**：在 App Store 下载 [https://apps.apple.com/app/id6826932024](https://apps.apple.com/app/id6826932024)。想提前试用新版本，也可以走上面的 TestFlight 链接。
+
+想自己编译的话，按下面的步骤用 Xcode 装到 iPhone 上。
 
 <table>
   <tr>
@@ -22,7 +27,7 @@ iPhone 上的 Type4Me 是一个语音键盘：在输入框切到 Type4Me 键盘�
 ## 需要准备
 
 - iPhone，iOS 26 或更新版本。
-- Mac，装好 Xcode 26 或更新版本，以及 [Homebrew](https://brew.sh)。
+- Mac，装好 Xcode 26 或更新版本，以及 [Homebrew](https://brew.sh)。要在 iPhone Duo 上全屏显示、按折痕分栏，需要用 Xcode 27.1 或更新版本编译。
 - Apple 账号。免费的 Apple ID 就能装，但这样装的 App 7 天后会失效，需要重新运行一次；付费开发者账号没有这个限制。
 - 一个云端语音识别服务的 API Key（比如火山引擎、Soniox），要润色、翻译还需要一个文本模型的 API Key。已经在用 Mac 版的话，可以直接从 Mac 同步。
 
@@ -45,14 +50,14 @@ iPhone 上的 Type4Me 是一个语音键盘：在输入框切到 Type4Me 键盘�
 
    - `DEVELOPMENT_TEAM`：先在 Xcode › Settings › Accounts 登录 Apple 账号，选中账号下面的团队就能看到 Team ID。
    - `T4M_BUNDLE_ID_PREFIX`：起一个只属于你的前缀，比如 `com.你的名字.type4me`。默认的 `com.type4me` 已经被注册，不能用。
-   - 想和 TestFlight 版同时装在一台手机上，再加两行，给自己编译的这份换个名字和链接前缀：
+   - 想和 App Store 或 TestFlight 版同时装在一台手机上，再加两行，给自己编译的这份换个名字和链接前缀：
 
      ```
      T4M_DISPLAY_NAME = Type4Me Dev
      T4M_URL_SCHEME = type4me-dev
      ```
 
-     这样桌面和键盘列表里能分清两个，键盘跳回 App 也不会跳错。Mac 上的二维码固定是 `type4me://`，用 iPhone 相机扫会打开 TestFlight 版；给这份导入配置时，在它自己的「设置 › 扫码同步」里扫。
+     这样桌面和键盘列表里能分清两个，键盘跳回 App 也不会跳错。Mac 上的二维码固定是 `type4me://`，用 iPhone 相机扫会打开 App Store 或 TestFlight 装的那份；给这份导入配置时，在它自己的「设置 › 扫码同步」里扫。
 
 3. 生成工程并用 Xcode 打开：
 

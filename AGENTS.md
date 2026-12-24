@@ -4,7 +4,7 @@
 
 macOS menu bar voice input tool with dual-engine local ASR, multi-provider cloud ASR, and LLM post-processing.
 Local ASR: SenseVoice via native sherpa-onnx (streaming) + Qwen3-ASR (final calibration, Python WebSocket service managed by `SenseVoiceServerManager`).
-Cloud ASR: 18 providers implemented (Volcano, StepFun, MiMo batch, OpenAI, Microsoft Azure MAI, Deepgram, Cartesia, AssemblyAI, ElevenLabs, Gemini, Grok, Soniox, Bailian, Baidu, Meta Muse, Groq batch, Mistral AI batch, Tencent Cloud), plus Apple Speech. StepFun, Bailian, Gemini, ElevenLabs, Grok, Microsoft Azure, and Tencent Cloud let users switch between real-time streaming and batch recognition.
+Cloud ASR: 19 providers implemented (Volcano, DeepSeek batch, StepFun, MiMo batch, OpenAI, Microsoft Azure MAI, Deepgram, Cartesia, AssemblyAI, ElevenLabs, Gemini, Grok, Soniox, Bailian, Baidu, Meta Muse, Groq batch, Mistral AI batch, Tencent Cloud), plus Apple Speech. StepFun, Bailian, Gemini, ElevenLabs, Grok, Microsoft Azure, and Tencent Cloud let users switch between real-time streaming and batch recognition.
 Swift Package Manager project, no Xcode project file. Optional `sherpa-onnx.xcframework` enables local SenseVoice, Silero VAD, and punctuation restoration.
 
 ## Machine-Local Agent Notes
@@ -92,7 +92,7 @@ The built binary is at `.build/release/Type4Me`.
 - Use `$type4me-deploy` and the current production packaging flow; default to `pure` + universal. Explicit Dev-only requests use `scripts/dev-run.sh`.
 - Build a local install from `main` or an integration branch that contains every feature the user is keeping, never from a single feature branch (that silently drops unmerged work). Tell the user which features the installed build includes.
 - Notarize, staple, and verify both the app and the DMG. Do not reset TCC permissions or modify Keychain ACLs.
-- Outside local UI iteration, run the tests relevant to the change. Before running the full test suite, isolate the Keychain-touching tests; they have affected `login.keychain-db` and the notarization profile.
+- Outside local UI iteration, run the tests relevant to the change. `swift test` runs unattended: tests keep keychain items in memory (`SecItemStore`), and `TestBootstrap` turns keychain windows off for the test process. Every new test target must depend on `TestBootstrap`. Reach the keychain only through `SecItemStore.current`. `TYPE4ME_SYSTEM_KEYCHAIN_TESTS=1 swift test --filter SystemKeychainTests` checks the in-memory store against the login keychain.
 - Local deployment does not authorize GitHub publication or the archived `official` subscription variant.
 
 ## Build Variants
@@ -159,11 +159,11 @@ All subscription/cloud-proxy code lives in `Sources/Type4Me/CloudSubscription/`.
 
 Multi-provider ASR support via `ASRProvider` enum + `ASRProviderConfig` protocol + `ASRProviderRegistry`.
 
-- `ASRProvider` enum: 25 standard cases (`sherpa`, `apple`, international and China cloud providers, and `custom`), plus conditional `cloud` when `HAS_CLOUD_SUBSCRIPTION` is enabled.
+- `ASRProvider` enum: 26 standard cases (`sherpa`, `apple`, international and China cloud providers, and `custom`), plus conditional `cloud` when `HAS_CLOUD_SUBSCRIPTION` is enabled.
 - Each provider has its own Config type (e.g., `SherpaASRConfig`, `VolcanoASRConfig`, `MetaMuseASRConfig`) defining `credentialFields` for dynamic UI rendering
 - `ASRProviderRegistry`: maps provider to config type + client factory; `capabilities` indicates availability and streaming support
 - **Recognition mode**: a provider entry with a `batch` variant exposes a `recognitionMode` credential (`streaming` / `batch`, default `streaming`). Its config adopts `ASRRecognitionModeConfigurable`; use `createClient(for:config:)` and `capabilities(for:config:)` inside a session so the mode captured at start is used. Fields can be scoped with `CredentialField.visibleModes`. Synchronous batch uploads share `BufferedBatchASRClient` + a `BatchASRTranscriber` (`Sources/Type4Me/Protocol/BatchASRTranscribers.swift`).
-- **Fully implemented**: Apple Speech (streaming); Volcano, StepFun, Deepgram, Cartesia, AssemblyAI, ElevenLabs, Gemini, Grok, Soniox, Bailian, Baidu, Meta Muse, Microsoft Azure MAI-Transcribe-2-Streaming, and Tencent Cloud (streaming); StepFun, Bailian, Gemini, ElevenLabs, Grok, Microsoft Azure MAI-Transcribe-2, and Tencent Cloud (selectable batch mode); MiMo, OpenAI, Groq, Mistral AI, and Custom (batch only); and Sherpa/SenseVoice when `HAS_SHERPA_ONNX` is enabled.
+- **Fully implemented**: Apple Speech (streaming); Volcano, StepFun, Deepgram, Cartesia, AssemblyAI, ElevenLabs, Gemini, Grok, Soniox, Bailian, Baidu, Meta Muse, Microsoft Azure MAI-Transcribe-2-Streaming, and Tencent Cloud (streaming); StepFun, Bailian, Gemini, ElevenLabs, Grok, Microsoft Azure MAI-Transcribe-2, and Tencent Cloud (selectable batch mode); DeepSeek, MiMo, OpenAI, Groq, Mistral AI, and Custom (batch only); and Sherpa/SenseVoice when `HAS_SHERPA_ONNX` is enabled.
 - **Config only (no client)**: google, aws, aliyun, iflytek
 - **Custom**: user-described HTTP batch endpoint (`CustomASRConfig` + `CustomHTTPBatchTranscriber` in `Sources/Type4Me/Protocol/CustomHTTPASRProtocol.swift`). Headers and a JSON object template use `{{api_key}}`, `{{audio_base64}}` (JSON upload) or `{{audio_file}}` (multipart file part); `resultPath` locates the transcript, e.g. `results[0].transcript`.
 
@@ -232,6 +232,34 @@ Credentials use a hybrid storage model:
 
 API keys and other secure values are stored in Keychain, not in this file.
 
+## Sync Between Macs (`Sources/Type4Me/Sync/`)
+
+Serverless sync through Type4Me's own iCloud Drive folder (container `iCloud.com.type4me.app`), without a password. History and settings are plain compressed files there; only API keys are sealed, with a key that lives in iCloud Keychain (`SyncSecretKey`) and never in the folder.
+
+- The container and iCloud Keychain need `scripts/Type4Me.provisionprofile` (Developer ID, valid until 2044, covers both Developer ID certificates; an app with an expired profile does not launch). `scripts/icloud-entitlements.sh` embeds it in release builds and fails if it is missing. Other builds sync through an ordinary `Type4Me Sync` folder in iCloud Drive, without API keys.
+- Each Mac only adds files to its own `devices/<id>/` folder and never edits one it has written, so iCloud never has a conflict to resolve. Never put a live SQLite file in the synced folder.
+- `SyncEngine` merges per record; the newest `SyncStamp` wins. A `SyncSource` only reads and writes one store.
+- Joining is the one exception to newest-wins: for records both Macs already had, a source can keep parts of the losing version (`SyncSource.joining`). Modes keep the shortcuts of both sides. After that, a removed shortcut stays removed.
+- Timing lives in `SyncController`: a changed setting is sent 5 seconds after the last edit, history, conversations and usage in batches every 5 minutes, and changes from other Macs are picked up by a poll every 30 seconds.
+- Absence is not deletion. `history.db` and `ask-anything.db` log touched rows through triggers, so a row that is gone but was never touched is restored, not deleted on other Macs. Sources must throw when a store cannot be read (e.g. a locked Keychain) instead of returning nothing.
+- Sync borrows the stores' own SQLite connection (`withSyncDatabase`); a second writer could make a dictation fail to save.
+- Adding a `tf_` preference: list it in `SyncedPreferences.synced` or `.localOnly` (a test enforces this). Adding a data file: add a source in `SyncController.sources()`.
+- A settings page that keeps its own copy of a store must reload when sync replaces it (see `.modesDidSync`), or its next save undoes the other Mac's change.
+- The Dev app does not sync: it shares the release app's data but not its preferences.
+
+## In-App Updates
+
+`UpdateChecker` reads `updates.json`, `AppUpdater` downloads the DMG, and `UpdateInstallScript` checks and installs it.
+
+- An update must be signed by Developer ID Team `T98LK79X2K` as `com.type4me.app`, be notarized, and have exactly the announced version, newer than the installed one. The values are compiled into the app (`UpdatePolicy.official`): releasing under another team or bundle ID would strand every installed copy.
+- `cloud_dmg_sha256` / `local_dmg_sha256` are required; a release without them cannot be installed from the app. Versions must look like `3.4.2`, downloads must start with `UpdatePolicy.downloadPrefix`, and the DMG itself must be signed by the team (`build-dmg.sh` does this).
+- Dev and self-built apps do not meet the requirement themselves, so they only get a link to the releases page.
+- All checks run on a copy next to the installed app before the app is asked to quit, and again on the installed copy before it is opened. The app quits only when no dictation or answer is in progress and no settings are unsaved (`AppUpdater.isBusy`).
+- The app and the script talk through files in the state directory, listed at the top of `UpdateInstallScript`. The previous version is deleted once the new one creates `launched`, or if it is still running after 3 minutes. The previous release waits for that file, so keep writing it.
+- Identify running versions by file (`lsof`), never by path text: paths can contain Chinese and spaces, and a process keeps its old path after its bundle was renamed. Other programs that read the file show up too, so the process must also have the executable's name. Never put the previous version back while the new one runs.
+- If the new version does not start, the previous one runs on the same data again. A release that changes a data format must keep it readable for the previous version, or back it up first.
+- After changing any of this, run `bash scripts/updater-drill/run.sh <new directory>`, and once more with `SLOW_START=200`. It uses throwaway apps with their own bundle IDs.
+
 ## Permissions Required
 
 | Permission | Purpose |
@@ -239,6 +267,7 @@ API keys and other secure values are stored in Keychain, not in this file.
 | Microphone | Audio capture |
 | Speech Recognition | Apple Speech recognition engine |
 | Accessibility | Global hotkey listening + text injection into other apps |
+| iCloud Drive files | Only when sync between Macs is turned on |
 
 ## Key Files
 

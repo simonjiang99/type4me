@@ -4,8 +4,16 @@ import SwiftUI
 /// The sidebar's Mobile page: how to get Type4Me on iPhone, and the QR codes
 /// that sync this Mac's setup over.
 struct MobileAppPage: View, SettingsCardHelpers {
-    /// The iPhone app isn't on the App Store yet; people build it themselves.
+    static let appStoreURL = URL(string: "https://apps.apple.com/app/id6826932024")!
+    /// The public beta. Mainland China and the EU have no App Store listing,
+    /// so this is how people there install the app.
+    static let testFlightURL = URL(string: "https://testflight.apple.com/join/57f5897s")!
     static let sourceURL = URL(string: "https://github.com/joewongjc/type4me/tree/main/iOS")!
+
+    /// The links as codes: opened on the Mac they only lead to a page that
+    /// says to open them on the iPhone.
+    private static let appStoreQR = MobileSyncPanel.qrImage(for: appStoreURL.absoluteString)
+    private static let testFlightQR = MobileSyncPanel.qrImage(for: testFlightURL.absoluteString)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -29,25 +37,64 @@ struct MobileAppPage: View, SettingsCardHelpers {
         settingsGroupCard(L("下载手机版", "Get the mobile app"), icon: "arrow.down.circle") {
             VStack(alignment: .leading, spacing: 12) {
                 Text(L(
-                    "手机版还没有上架 App Store。代码已经开源在 GitHub，用这台 Mac 上的 Xcode 就能装到自己的 iPhone 上，步骤写在仓库 iOS 目录的说明里。",
-                    "The mobile app isn't on the App Store yet. Its code is open source on GitHub, and you can install it on your own iPhone with Xcode on this Mac. The steps are in the README of the repository's iOS folder."
+                    "用 iPhone 相机扫码安装。中国大陆和欧盟地区的 App Store 暂未上架，请用 TestFlight：先在 iPhone 上装好 TestFlight，再扫 TestFlight 的码，按提示接受并安装，不需要邀请码。",
+                    "Scan a code with your iPhone's Camera to install. The App Store in mainland China and the EU doesn't list the app yet; there, use TestFlight: get the TestFlight app on your iPhone, scan the TestFlight code, then accept and install. No invitation code is needed."
                 ))
                 .font(.system(size: 12))
                 .foregroundStyle(TF.settingsText)
                 .fixedSize(horizontal: false, vertical: true)
 
+                HStack(alignment: .top, spacing: 20) {
+                    installCode(
+                        Self.testFlightQR,
+                        title: "TestFlight",
+                        caption: L("中国大陆、欧盟地区", "Mainland China and the EU"),
+                        url: Self.testFlightURL
+                    )
+                    installCode(
+                        Self.appStoreQR,
+                        title: "App Store",
+                        caption: L("其他国家和地区", "Everywhere else"),
+                        url: Self.appStoreURL
+                    )
+                }
+
                 Text(L(
-                    "需要 iOS 26 或更新版本的 iPhone，以及 Xcode 26 或更新版本。",
-                    "Requires an iPhone on iOS 26 or later, and Xcode 26 or later."
+                    "需要 iOS 26 或更新版本的 iPhone。代码开源在 GitHub，也可以用 Xcode 自己编译安装。",
+                    "Requires an iPhone on iOS 26 or later. The code is open source on GitHub, so you can also build and install it yourself with Xcode."
                 ))
                 .font(.system(size: 11))
                 .foregroundStyle(TF.settingsTextTertiary)
+                .fixedSize(horizontal: false, vertical: true)
 
                 secondaryButton(L("在 GitHub 查看", "View on GitHub"), icon: "chevron.left.forwardslash.chevron.right") {
                     NSWorkspace.shared.open(Self.sourceURL)
                 }
             }
             .padding(.vertical, 12)
+        }
+    }
+
+    /// One way to install: its code for the iPhone, and the link itself for
+    /// copying or sending on.
+    private func installCode(_ code: NSImage?, title: String, caption: String, url: URL) -> some View {
+        VStack(spacing: 6) {
+            if let code {
+                Image(nsImage: code)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 104, height: 104)
+                    .padding(6)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .accessibilityLabel(L("\(title) 二维码", "\(title) QR code"))
+            }
+            Button(title) { NSWorkspace.shared.open(url) }
+                .buttonStyle(.tf(.secondary, size: .small))
+                .help(url.absoluteString)
+            Text(caption)
+                .font(.system(size: 11))
+                .foregroundStyle(TF.settingsTextTertiary)
         }
     }
 

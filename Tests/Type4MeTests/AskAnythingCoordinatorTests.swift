@@ -38,6 +38,81 @@ final class AskAnythingCoordinatorTests: XCTestCase {
         XCTAssertEqual(persisted, active)
     }
 
+    func testMainWindowNewQuestionStartsWithoutSelectionAskPanel() throws {
+        var startedContexts: [SelectionAskRequestContext] = []
+        coordinator.configureRuntime(
+            onStartFollowUp: { _ in false },
+            onStartNewQuestion: { context in
+                startedContexts.append(context)
+                return true
+            },
+            onFinishFollowUp: {},
+            onCancelFollowUp: {}
+        )
+
+        coordinator.createEmptyDraftForMainWindow()
+        XCTAssertTrue(coordinator.startNewQuestionRecording())
+        XCTAssertEqual(startedContexts.count, 1)
+        XCTAssertNil(startedContexts[0].sessionID)
+        XCTAssertTrue(coordinator.isRecordingFollowUp)
+        XCTAssertEqual(coordinator.presentation, .mainWindow)
+
+        // A recording error reported without a selection-ask panel must still
+        // release the coordinator, or both page buttons stay inert.
+        coordinator.recordingDidEnd(.cancel)
+        XCTAssertFalse(coordinator.isRecordingFollowUp)
+        XCTAssertTrue(coordinator.startNewQuestionRecording())
+    }
+
+    func testNewConversationButtonLeavesOpenConversationAndStartsRecording() throws {
+        var startedContexts: [SelectionAskRequestContext] = []
+        coordinator.configureRuntime(
+            onStartFollowUp: { _ in false },
+            onStartNewQuestion: { context in
+                startedContexts.append(context)
+                return true
+            },
+            onFinishFollowUp: {},
+            onCancelFollowUp: {}
+        )
+        let firstID = UUID()
+        coordinator.begin(requestID: firstID, question: "First", selectedText: "Context")
+        coordinator.completeAnswer(requestID: firstID)
+        XCTAssertNotNil(coordinator.selectedConversation)
+
+        XCTAssertTrue(coordinator.startNewConversationFromMainWindow())
+        XCTAssertNil(coordinator.selectedConversation)
+        XCTAssertNil(coordinator.activeConversation)
+        XCTAssertEqual(startedContexts.count, 1)
+        XCTAssertNil(startedContexts[0].sessionID)
+        XCTAssertTrue(coordinator.isRecordingFollowUp)
+        XCTAssertEqual(coordinator.presentation, .mainWindow)
+        XCTAssertFalse(coordinator.canStartNewConversation)
+    }
+
+    func testNewConversationButtonIsUnavailableWhileAnswering() {
+        var startCount = 0
+        coordinator.configureRuntime(
+            onStartFollowUp: { _ in false },
+            onStartNewQuestion: { _ in
+                startCount += 1
+                return true
+            },
+            onFinishFollowUp: {},
+            onCancelFollowUp: {}
+        )
+        let requestID = UUID()
+        coordinator.begin(requestID: requestID, question: "Still answering", selectedText: "")
+
+        XCTAssertFalse(coordinator.canStartNewConversation)
+        XCTAssertFalse(coordinator.startNewConversationFromMainWindow())
+        XCTAssertEqual(startCount, 0)
+        XCTAssertNotNil(coordinator.selectedConversation)
+
+        coordinator.completeAnswer(requestID: requestID)
+        XCTAssertTrue(coordinator.canStartNewConversation)
+    }
+
     func testFollowUpAppendsToSameConversationWithPreparedRequestID() async throws {
         let firstID = UUID()
         coordinator.begin(requestID: firstID, question: "First", selectedText: "Context")

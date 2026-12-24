@@ -23,16 +23,23 @@ Type4Me 是一款免费开源的 macOS 语音输入法。按下快捷键说话�
 
 | 版本 | 说明 | 大小 |
 | --- | --- | --- |
-| ✨ **[云端版（推荐）](https://github.com/joewongjc/type4me/releases/download/v3.2.0/Type4Me-v3.2.0-cloud.dmg)** | Intel 与 Apple Silicon 通用。需要自备语音识别和大模型的 API Key，识别推荐火山引擎（豆包）或 Soniox。[配置指引](https://github.com/joewongjc/type4me/issues/388) | ~18 MB |
-| **[本地版](https://github.com/joewongjc/type4me/releases/download/v3.2.0/Type4Me-v3.2.0-local-apple-silicon.dmg)** | 仅支持 Apple Silicon。内置 SenseVoice + Qwen3-ASR 离线识别，约占 8 GB 内存，建议 32 GB 以上的机器使用；文本处理仍需 API Key 或本地 Ollama | ~720 MB |
+| ✨ **[云端版（推荐）](https://github.com/joewongjc/type4me/releases/download/v3.4.2/Type4Me-v3.4.2-cloud.dmg)** | Intel 与 Apple Silicon 通用。需要自备语音识别和大模型的 API Key，识别推荐火山引擎（豆包）或 Soniox。[配置指引](https://github.com/joewongjc/type4me/issues/388) | ~18 MB |
+| **[本地版](https://github.com/joewongjc/type4me/releases/download/v3.4.2/Type4Me-v3.4.2-local-apple-silicon.dmg)** | 仅支持 Apple Silicon。内置 SenseVoice + Qwen3-ASR 离线识别，约占 8 GB 内存，建议 32 GB 以上的机器使用；文本处理仍需 API Key 或本地 Ollama | ~720 MB |
 
 需要 macOS 14 (Sonoma) 及以上。两个版本共用一份配置，可以随时互相替换。安装包已通过 Apple 公证，首次打开按引导授予**麦克风**和**辅助功能**权限就能用。
 
-## 手机版（测试中）
+## 手机版
 
 iPhone 上的 Type4Me 是一个语音键盘：切到 Type4Me，按住说话、松手出字，也可以使用模式拨盘、智能感知和选中纠正。识别服务、模型、模式和词汇可以在 Mac 版侧边栏的「手机版」里扫码同步过去，不用在手机上重新填 API Key。
 
-手机版已开放 TestFlight 公开测试：在 iPhone 上打开 [https://testflight.apple.com/join/57f5897s](https://testflight.apple.com/join/57f5897s)，按提示装好 TestFlight 后就能安装（需要 iOS 26）。App Store 上架情况以实际页面为准。也可以用 Xcode 自己编译安装，步骤见 [iOS/README.md](iOS/README.md)。
+安装（需要 iOS 26）：
+
+- **中国大陆、欧盟地区**：当地 App Store 暂未上架，用 TestFlight 安装。先在 iPhone 上装好 [TestFlight](https://apps.apple.com/cn/app/testflight/id899247664)，再用 Safari 打开 [https://testflight.apple.com/join/57f5897s](https://testflight.apple.com/join/57f5897s)，按提示接受并安装。链接是公开的，不需要邀请码；在微信里点开的话，先选「在 Safari 中打开」。
+- **其他国家和地区**：在 App Store 下载 [https://apps.apple.com/app/id6826932024](https://apps.apple.com/app/id6826932024)。想提前试用新版本，也可以走上面的 TestFlight 链接。
+
+也可以用 Xcode 自己编译安装，步骤见 [iOS/README.md](iOS/README.md)。
+
+安卓版在 [Android/](Android/README.md)：按输入法模型实现，键盘进程直接录音，不需要主 App 常驻后台。构建步骤和当前支持范围见该目录的 README。
 
 <table>
   <tr>
@@ -74,7 +81,7 @@ iPhone 上的 Type4Me 是一个语音键盘：切到 Type4Me，按住说话、�
 
 ## 功能扩展
 
-- **本地、云端语音识别**：下载本地版，可用 SenseVoice + Qwen3-ASR 识别，完全免费；云端支持火山引擎（豆包）、Soniox、OpenAI、Groq、Mistral AI、腾讯云等 18 家服务。阶跃星辰、百炼、Gemini、ElevenLabs、Grok 和 Azure MAI 可切换实时流式或批量识别，也可接入自定义 HTTP 批量接口。
+- **本地、云端语音识别**：下载本地版，可用 SenseVoice + Qwen3-ASR 识别，完全免费；云端支持火山引擎（豆包）、DeepSeek、Soniox、OpenAI、Groq、Mistral AI、腾讯云等 19 家服务。阶跃星辰、百炼、Gemini、ElevenLabs、Grok 和 Azure MAI 可切换实时流式或批量识别，也可接入自定义 HTTP 批量接口。
 - **大模型随意换**：豆包、DeepSeek、Kimi、智谱、MiniMax、小米 MiMo、OpenAI、Claude、Gemini、OpenRouter，也可以接 Ollama、本机 Magpie 网关或任意 OpenAI 兼容接口，或通过 Codex CLI 使用本机已登录账号；兼容接口还可设置推理强度。
 - **Magpie 联动插件**：在 [Magpie](https://usemagpie.ai) 插件市场安装社区插件「Type4Me」（或运行 `magpie plugin add @magpie-community/agent-type4me`），可将 Type4Me 接入 Magpie 的 Agent 页。直接复用已配置的大模型订阅与 API Key，并在两边菜单栏双向实时同步模型。
   <br />
@@ -84,6 +91,7 @@ iPhone 上的 Type4Me 是一个语音键盘：切到 Type4Me，按住说话、�
 - **菜单栏控制中心**：在菜单栏查看录音状态，切换模式、麦克风、识别引擎、文本处理模型和翻译目标语言。
 - **录音显示按模式定制**：为每种模式设置独立的录音球、录音条和提示；也可以拖动录音条到屏幕上的合适位置并吸附边缘。
 - **历史与用量**：保存每次的原始识别和处理结果，支持搜索和导出 CSV；用量看板按模型统计 Token、预估费用和耗时。首页显示输入时长、字数和活跃热力图。
+- **多台 Mac 同步**：历史记录、随便问对话、模式、词汇和设置通过你自己的 iCloud 在多台 Mac 之间保持一致，不经过 Type4Me 服务器，也不用另设密码。
 - **本地备份**：每天自动备份历史、模式、词汇、快捷键和配置，保留最近 7 份。
 - **URL Scheme**：用 `type4me://toggle` 等命令接入 Stream Deck、快捷指令、Raycast、Alfred 或脚本，后台调用不会抢走焦点。见 [命令参考](docs/usage/url-scheme.md)。
 
@@ -164,16 +172,23 @@ Type4Me is a free, open-source voice input app for macOS. Hold a hotkey and talk
 
 | Edition | Details | Size |
 | --- | --- | --- |
-| ✨ **[Cloud (recommended)](https://github.com/joewongjc/type4me/releases/download/v3.2.0/Type4Me-v3.2.0-cloud.dmg)** | Intel and Apple Silicon. Bring your own speech and LLM API keys; Volcano Engine (Doubao) or Soniox recommended for recognition. [Setup guide](https://github.com/joewongjc/type4me/issues/388) | ~18 MB |
-| **[Local](https://github.com/joewongjc/type4me/releases/download/v3.2.0/Type4Me-v3.2.0-local-apple-silicon.dmg)** | Apple Silicon only. Bundles SenseVoice + Qwen3-ASR for offline recognition (~8 GB RAM, 32 GB+ Macs recommended). Text processing still needs an API key or local Ollama | ~720 MB |
+| ✨ **[Cloud (recommended)](https://github.com/joewongjc/type4me/releases/download/v3.4.2/Type4Me-v3.4.2-cloud.dmg)** | Intel and Apple Silicon. Bring your own speech and LLM API keys; Volcano Engine (Doubao) or Soniox recommended for recognition. [Setup guide](https://github.com/joewongjc/type4me/issues/388) | ~18 MB |
+| **[Local](https://github.com/joewongjc/type4me/releases/download/v3.4.2/Type4Me-v3.4.2-local-apple-silicon.dmg)** | Apple Silicon only. Bundles SenseVoice + Qwen3-ASR for offline recognition (~8 GB RAM, 32 GB+ Macs recommended). Text processing still needs an API key or local Ollama | ~720 MB |
 
 Requires macOS 14 (Sonoma) or later. Both editions share the same settings, so you can switch anytime. The app is notarized by Apple; on first launch, grant **Microphone** and **Accessibility** access as prompted.
 
-## Mobile (beta)
+## Mobile
 
 Type4Me on iPhone is a voice keyboard: switch to it in a text field, hold to talk and let go to type. Use the mode dial, Intelli Sense and selection correction as you write. Speech services, models, modes and vocabulary sync over by scanning a QR code on the Mobile page in the Mac app's sidebar, so there are no API keys to retype.
 
-The mobile app is in public beta on TestFlight: open [https://testflight.apple.com/join/57f5897s](https://testflight.apple.com/join/57f5897s) on your iPhone and follow the prompts (iOS 26 required). Check the App Store for availability. You can also build and install it yourself with Xcode; see [iOS/README.md](iOS/README.md) (in Chinese).
+To install it (iOS 26 required):
+
+- **Mainland China and the EU**: the App Store there doesn't list it yet, so install it with TestFlight. Get the [TestFlight app](https://apps.apple.com/app/testflight/id899247664) on your iPhone, then open [https://testflight.apple.com/join/57f5897s](https://testflight.apple.com/join/57f5897s) in Safari and accept and install when prompted. The link is public; no invitation code is needed.
+- **Everywhere else**: download it from the App Store at [https://apps.apple.com/app/id6826932024](https://apps.apple.com/app/id6826932024). The TestFlight link above also gets you new builds early.
+
+You can also build and install it yourself with Xcode; see [iOS/README.md](iOS/README.md) (in Chinese).
+
+An Android build lives in [Android/](Android/README.md). It follows Android's input-method model and records in the keyboard process, so the app doesn't need to stay open; that README (in Chinese) covers build steps and the current feature scope.
 
 The keyboard screenshot shows the previous layout; see the app for the 1.1.0 mode dial and recording gestures.
 
@@ -217,7 +232,7 @@ Examples and use cases for each mode: [Modes & Features](docs/usage/modes.en.md)
 
 ## Extended features
 
-- **Local and cloud recognition**: the Local edition runs SenseVoice + Qwen3-ASR on your Mac, completely free; in the cloud, choose from 18 services including Volcano Engine (Doubao), Soniox, OpenAI, Groq, Mistral AI, and Tencent Cloud. StepFun, Bailian, Gemini, ElevenLabs, Grok and Azure MAI offer a choice of real-time streaming or batch recognition, and custom HTTP batch endpoints are supported too.
+- **Local and cloud recognition**: the Local edition runs SenseVoice + Qwen3-ASR on your Mac, completely free; in the cloud, choose from 19 services including Volcano Engine (Doubao), DeepSeek, Soniox, OpenAI, Groq, Mistral AI, and Tencent Cloud. StepFun, Bailian, Gemini, ElevenLabs, Grok and Azure MAI offer a choice of real-time streaming or batch recognition, and custom HTTP batch endpoints are supported too.
 - **Any LLM**: Doubao, DeepSeek, Kimi, Zhipu, MiniMax, Xiaomi MiMo, OpenAI, Claude, Gemini and OpenRouter, plus Ollama, the local Magpie gateway and any OpenAI-compatible endpoint. You can also use your locally signed-in account through Codex CLI. Compatible endpoints can set reasoning effort.
 - **Magpie integration plugin**: install the community plugin "Type4Me" from the [Magpie](https://usemagpie.ai) plugin marketplace (or run `magpie plugin add @magpie-community/agent-type4me`) to add Type4Me to Magpie's Agents page. It lets you reuse subscriptions and API keys already configured in Magpie, with two-way real-time model syncing between both menu bars.
   <br />
@@ -227,6 +242,7 @@ Examples and use cases for each mode: [Modes & Features](docs/usage/modes.en.md)
 - **Menu bar control center**: see recording status and switch mode, microphone, speech engine, LLM and translation target from the menu bar.
 - **Recording display per mode**: choose a different orb, bar style and hints for each mode, then drag the recording bar where it works best and snap it to screen edges.
 - **History & usage**: every raw transcript and processed result is saved, searchable and exportable to CSV; the usage dashboard tracks tokens, estimated cost and latency per model. The home page shows time spoken, word count and an activity heatmap.
+- **Sync between Macs**: history, Ask Anything conversations, modes, vocabulary and settings stay the same on all your Macs through your own iCloud, with no Type4Me server and no extra password.
 - **Local backups**: history, modes, vocabulary, hotkeys and settings are snapshotted daily; the latest seven are kept.
 - **URL Scheme**: drive recording from Stream Deck, Shortcuts, Raycast, Alfred or scripts with commands like `type4me://toggle`, without stealing focus. See the [command reference](docs/usage/url-scheme.en.md).
 

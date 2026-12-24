@@ -39,19 +39,25 @@ struct GeneralSettingsTab: View, SettingsCardHelpers {
     }
     @AppStorage("tf_micKeepAlive") private var micKeepAlive = false
     @AppStorage(ASRSampleArchive.enabledKey) private var saveASRSamples = false
+    @AppStorage(CorrectionDetectionPreference.storageKey)
+    private var correctionDetectionEnabled = CorrectionDetectionPreference.defaultValue
     @AppStorage(CrossModeFinishPreference.storageKey) private var allowCrossModeFinish = CrossModeFinishPreference.defaultValue
+    @AppStorage(HotkeyManager.escapeCancelsRecordingKey)
+    private var escapeCancelsRecording = HotkeyManager.escapeCancelsRecordingDefault
     @AppStorage(AudioInputDevicePreferenceStore.modeKey) private var microphonePreferenceMode = AudioInputDevicePreferenceMode.systemDefault.rawValue
     @AppStorage(AudioInputDevicePreferenceStore.priorityEntriesKey) private var microphonePriorityEntriesStorage = ""
     @AppStorage("tf_selectedSpeakerUID") private var selectedSpeakerUID = ""
 
     @State private var hasMic = false
-    @State private var hasAccessibility = false
+    @Environment(PermissionGuideModel.self) private var permissionGuide: PermissionGuideModel?
     @State private var availableMicrophones: [AudioInputDevice] = []
     @State private var availableSpeakers: [(uid: String, name: String)] = []
     @State private var showMicrophonePrioritySheet = false
     @State private var draftMicrophonePriorityEntries: [AudioInputDevicePreferenceEntry] = []
 
-    @State private var reviseHotkeyConflict = false
+    @State private var pasteLastResultHotkey = PasteLastResultShortcut.load()
+    @State private var pasteLastResultHotkeyError: String?
+    @State private var reviseHotkeyConflict: String?
     @State private var reviseSettings: ReviseSettings = ReviseSettingsStore.shared.load()
     @State private var reviseKeyCode: Int? = ReviseSettingsStore.shared.load().hotkey?.keyCode
     @State private var reviseModifiers: UInt64? = ReviseSettingsStore.shared.load().hotkey?.modifiers
@@ -87,6 +93,12 @@ struct GeneralSettingsTab: View, SettingsCardHelpers {
                 SettingsDivider()
                 crossModeFinishRow
                 SettingsDivider()
+                settingsToggleRow(
+                    L("Esc 取消录音或转写", "Esc Cancels Dictation"),
+                    subtitle: L("关闭后，Esc 交给当前应用。", "When off, the current app receives Esc."),
+                    isOn: $escapeCancelsRecording
+                )
+                SettingsDivider()
                 asrSampleArchiveRow
             }
 
@@ -112,6 +124,16 @@ struct GeneralSettingsTab: View, SettingsCardHelpers {
             Spacer().frame(height: 16)
 
             // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+            // CARD: 纠错学习
+            // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+            settingsGroupCard(L("纠错学习", "Correction Learning"), icon: "text.badge.checkmark") {
+                correctionDetectionRow
+            }
+
+            Spacer().frame(height: 16)
+
+            // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
             // CARD 3: 系统集成
             // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -122,10 +144,16 @@ struct GeneralSettingsTab: View, SettingsCardHelpers {
                 SettingsDivider()
                 keepOnNormalInputRow
                 SettingsDivider()
+                pasteLastResultHotkeyRow
+                SettingsDivider()
                 cancellationRetentionRow
                 SettingsDivider()
                 languageRow
             }
+
+            Spacer().frame(height: 16)
+
+            SyncSettingsSection()
 
             Spacer().frame(height: 16)
 
@@ -170,10 +198,10 @@ struct GeneralSettingsTab: View, SettingsCardHelpers {
                 SettingsDivider()
 
                 permissionRow(
-                    name: L("辅助功能", "Accessibility"), granted: hasAccessibility
+                    name: L("辅助功能", "Accessibility"), granted: permissionGuide?.accessibilityGranted ?? PermissionManager.hasAccessibilityPermission
                 ) {
-                    let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-                    hasAccessibility = AXIsProcessTrustedWithOptions(options)
+                    // Asking macOS directly shows nothing on 27.3 and later.
+                    permissionGuide?.beginAccessibilityFlow { AppDelegate.presentSettings() }
                 }
             }
 
@@ -228,6 +256,18 @@ struct GeneralSettingsTab: View, SettingsCardHelpers {
         .onReceive(NotificationCenter.default.publisher(for: .audioInputDevicesDidChange)) { _ in
             refreshMicrophones()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .reviseSettingsDidChange)) { _ in
+            // Sync can replace these while the page is open. Saving from a stale
+            // copy would undo the other Mac's change.
+            let current = ReviseSettingsStore.shared.load()
+            guard current != reviseSettings else { return }
+            reviseSettings = current
+            reviseKeyCode = current.hotkey?.keyCode
+            reviseModifiers = current.hotkey?.modifiers
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pasteLastResultShortcutDidChange)) { _ in
+            pasteLastResultHotkey = PasteLastResultShortcut.load()
+        }
         .sheet(isPresented: $showMicrophonePrioritySheet) {
             MicrophonePrioritySheet(
                 devices: availableMicrophones,
@@ -272,12 +312,17 @@ struct GeneralSettingsTab: View, SettingsCardHelpers {
 
     private var launchAtLoginRow: some View {
         let isSupported = LoginItemRegistrationPolicy.supportsCurrentProcess
+        #if TYPE4ME_DEV_BUILD
+        let subtitle = L("开发版不会添加到登录项", "Disabled for developer builds")
+        #else
+        let subtitle = isSupported ? nil : L(
+            "仅在 Type4Me 以 App 形式运行时可用",
+            "Available only when Type4Me runs as an app"
+        )
+        #endif
         return settingsToggleRow(
             L("开机自动启动", "Launch at Startup"),
-            subtitle: isSupported ? nil : L(
-                "仅在 Type4Me 以 App 形式运行时可用",
-                "Available only when Type4Me runs as an app"
-            ),
+            subtitle: subtitle,
             isOn: $launchAtLogin,
             isEnabled: isSupported
         )
@@ -501,6 +546,18 @@ struct GeneralSettingsTab: View, SettingsCardHelpers {
         }
     }
 
+    private var correctionDetectionRow: some View {
+        settingsToggleRow(
+            L("纠错词检测", "Correction Detection"),
+            subtitle: L(
+                "对所有模式生效：输出后在本地短暂观察你的修改，改动结果存进对应历史；发现改错的词会询问你，确认后才加入生词表。智能感知黑名单里的 App 不观察。",
+                "Works in every mode: briefly watches your edits after output on this Mac and saves the result with its history record. A corrected word joins your vocabulary only after you confirm it. Apps on the Intelli Sense blacklist are never watched."
+            ),
+            isOn: $correctionDetectionEnabled
+        )
+        .accessibilityLabel(L("纠错词检测", "Correction Detection"))
+    }
+
     // MARK: - Revise Settings Rows
 
     private var reviseToggleRow: some View {
@@ -520,6 +577,49 @@ struct GeneralSettingsTab: View, SettingsCardHelpers {
         )
     }
 
+    private var pasteLastResultHotkeyRow: some View {
+        settingsOptionRow(
+            PasteLastResultShortcut.title,
+            subtitle: L("将最近的识别结果粘贴到当前输入框。", "Paste the latest dictation into the current field."),
+            controlWidth: SettingsControlWidth.provider
+        ) {
+            HotkeyRecorderView(
+                keyCode: .constant(pasteLastResultHotkey?.keyCode),
+                modifiers: .constant(pasteLastResultHotkey?.modifiers),
+                onCapture: { code, mods in
+                    guard PasteLastResultShortcut.accepts(keyCode: code, modifiers: mods) else {
+                        pasteLastResultHotkeyError = L(
+                            "请使用带 Command、Control 或 Option 的组合键，并避开 ⌘V。",
+                            "Use a combination with Command, Control, or Option. ⌘V is reserved."
+                        )
+                        return
+                    }
+                    if let conflict = PasteLastResultShortcut.conflict(
+                        keyCode: code, modifiers: mods, modes: ModeStorage().load()
+                    ) {
+                        pasteLastResultHotkeyError = L("「\(conflict)」正在使用此快捷键。", "\"\(conflict)\" is using this shortcut.")
+                        return
+                    }
+                    let shortcut = HotkeyBinding(keyCode: code, modifiers: mods, style: .toggle)
+                    pasteLastResultHotkey = shortcut
+                    PasteLastResultShortcut.save(shortcut)
+                },
+                onClear: {
+                    pasteLastResultHotkey = nil
+                    PasteLastResultShortcut.save(nil)
+                }
+            )
+            .alert(L("无法使用此快捷键", "Shortcut Unavailable"), isPresented: Binding(
+                get: { pasteLastResultHotkeyError != nil },
+                set: { if !$0 { pasteLastResultHotkeyError = nil } }
+            )) {
+                Button(L("好", "OK"), role: .cancel) { }
+            } message: {
+                Text(pasteLastResultHotkeyError ?? "")
+            }
+        }
+    }
+
     private var reviseHotkeyRow: some View {
         settingsOptionRow(
             L("改口快捷键", "Revise Hotkey"),
@@ -529,8 +629,12 @@ struct GeneralSettingsTab: View, SettingsCardHelpers {
             HotkeyRecorderView(
                 keyCode: $reviseKeyCode, modifiers: $reviseModifiers,
                 onCapture: { code, mods in
-                    guard !ManualInputSettings.matches(keyCode: code, modifiers: mods, modes: ModeStorage().load()) else {
-                        reviseHotkeyConflict = true
+                    if ManualInputSettings.matches(keyCode: code, modifiers: mods, modes: ModeStorage().load()) {
+                        reviseHotkeyConflict = L("手动输入", "Manual Input")
+                        return
+                    }
+                    if PasteLastResultShortcut.conflictsWithSavedShortcut(keyCode: code, modifiers: mods) {
+                        reviseHotkeyConflict = PasteLastResultShortcut.title
                         return
                     }
                     reviseKeyCode = code
@@ -548,11 +652,15 @@ struct GeneralSettingsTab: View, SettingsCardHelpers {
                     persistReviseSettings()
                 }
             )
-            .alert(L("快捷键已被占用", "Shortcut Already in Use"), isPresented: $reviseHotkeyConflict) {
+            .alert(L("快捷键已被占用", "Shortcut Already in Use"), isPresented: Binding(
+                get: { reviseHotkeyConflict != nil },
+                set: { if !$0 { reviseHotkeyConflict = nil } }
+            )) {
                 Button(L("好", "OK"), role: .cancel) { }
             } message: {
-                Text(L("此组合用于手动输入，请为改口选择其他快捷键。",
-                       "This combination opens manual input. Choose another shortcut for Revise."))
+                if let conflict = reviseHotkeyConflict {
+                    Text(L("「\(conflict)」正在使用此快捷键。", "\"\(conflict)\" is using this shortcut."))
+                }
             }
         }
     }
@@ -709,7 +817,7 @@ struct GeneralSettingsTab: View, SettingsCardHelpers {
 
     private func checkPermissions() {
         hasMic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        hasAccessibility = AXIsProcessTrusted()
+        permissionGuide?.refresh()
     }
 
     // MARK: - Login Item

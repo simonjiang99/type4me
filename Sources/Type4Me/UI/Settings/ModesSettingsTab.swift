@@ -27,6 +27,7 @@ struct ModesSettingsTab: View, SettingsCardHelpers {
 
     var showsHeader = true
     let draftCoordinator: SettingsDraftCoordinator
+    @State private var draftRegistration: SettingsDraftCoordinator.Registration?
 
     @Environment(AppState.self) private var appState
     @Environment(AskAnythingCoordinator.self) private var askAnythingCoordinator
@@ -41,6 +42,8 @@ struct ModesSettingsTab: View, SettingsCardHelpers {
     /// from storage. Used to warn before switching away with unsaved changes.
     @State private var draftMode: ProcessingMode?
     @State private var draftDirty = false
+    /// Bumped when sync replaces the modes, to reload the open detail form.
+    @State private var syncRevision = 0
     @State private var selectedASRProvider: ASRProvider = KeychainService.selectedASRProvider
     @State private var showClearAskAnythingConfirmation = false
     @State private var askAnythingSettingsError: String?
@@ -100,6 +103,7 @@ struct ModesSettingsTab: View, SettingsCardHelpers {
                     Group {
                         if let mode = selectedMode {
                             modeDetail(mode)
+                                .id(syncRevision)
                         } else {
                             Text(L("选择一个模式查看详情", "Select a mode to view details"))
                                 .font(.system(size: 12))
@@ -140,16 +144,19 @@ struct ModesSettingsTab: View, SettingsCardHelpers {
             guard let modeId = note.object as? UUID else { return }
             attemptSelect(modeId)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .modesDidSync)) { _ in
+            reloadAfterSync()
+        }
         .sheet(item: $recordingTarget) { target in
             HotkeyRecordingSheet(
                 target: target,
                 checkConflict: ModeHotkeyEditing.makeConflictCheck(in: modes, target: target),
                 checkDuplicateInMode: ModeHotkeyEditing.makeDuplicateCheck(in: modes, target: target),
                 checkPrefixConflict: ModeHotkeyEditing.makePrefixConflictCheck(in: modes, target: target),
-                onConfirm: { code, mods, style in
+                onConfirm: { code, mods, style, releaseAllKeys in
                     ModeHotkeyEditing.applyBinding(
                         keyCode: code, modifiers: mods, style: style,
-                        to: &modes, for: target
+                        releaseAllKeys: releaseAllKeys, to: &modes, for: target
                     )
                     persistModes()
                     recordingTarget = nil
@@ -202,7 +209,7 @@ struct ModesSettingsTab: View, SettingsCardHelpers {
             Text(askAnythingSettingsError ?? "")
         }
         .onAppear {
-            draftCoordinator.register(
+            draftRegistration = draftCoordinator.register(
                 .modes,
                 isDirty: { draftDirty },
                 save: saveDraftBeforeLeaving,
@@ -210,7 +217,7 @@ struct ModesSettingsTab: View, SettingsCardHelpers {
             )
         }
         .onDisappear {
-            draftCoordinator.unregister(.modes)
+            draftCoordinator.unregister(draftRegistration)
         }
     }
 
@@ -429,7 +436,10 @@ struct ModesSettingsTab: View, SettingsCardHelpers {
             VStack(alignment: .leading, spacing: 18) {
                 builtinModeDetail(mode)
                 if mode.supportsOutputFormatting {
-                    PunctuationModeSection(selection: punctuationModeBinding(for: mode.id))
+                    PunctuationModeSection(
+                        selection: punctuationModeBinding(for: mode.id),
+                        showsAutoReturn: mode.id == ProcessingMode.directId
+                    )
                 }
                 HotkeySectionView(
                     bindings: mode.hotkeyBindings,
@@ -470,7 +480,8 @@ struct ModesSettingsTab: View, SettingsCardHelpers {
             editingBindingId: binding.id,
             initialKeyCode: binding.keyCode,
             initialModifiers: binding.modifiers,
-            initialStyle: binding.style
+            initialStyle: binding.style,
+            initialReleaseAllKeys: binding.releaseAllKeys
         )
     }
 
@@ -837,6 +848,19 @@ struct ModesSettingsTab: View, SettingsCardHelpers {
         ModeHotkeyEditing.persistModes(modes, appState: appState)
     }
 
+    /// Every save writes the whole list, so a stale copy here would undo what
+    /// another Mac changed. Unsaved typing in the open mode is kept.
+    private func reloadAfterSync() {
+        let editing = draftDirty ? modes.first { $0.id == selectedModeId } : nil
+        modes = ModeStorage().load()
+        if let editing, !modes.contains(where: { $0.id == editing.id }) {
+            // Deleted on another Mac while being edited here: keep the user's work.
+            modes.append(editing)
+        }
+        if !modes.contains(where: { $0.id == selectedModeId }) { selectedModeId = modes.first?.id }
+        if !draftDirty { syncRevision += 1 }
+    }
+
     private func saveDraftBeforeLeaving() -> Bool {
         guard draftDirty else { return true }
         guard let draftMode,
@@ -1079,12 +1103,13 @@ struct HotkeyRecordingSheet: View {
     let checkDuplicateInMode: (Int?, UInt64?) -> Bool
     let checkPrefixConflict: (Int?, UInt64?) -> HotkeyPrefixConflict?
     let checkReservedConflict: (Int?, UInt64?) -> String?
-    let onConfirm: (Int, UInt64?, ProcessingMode.HotkeyStyle) -> Void
+    let onConfirm: (Int, UInt64?, ProcessingMode.HotkeyStyle, Bool) -> Void
     let onCancel: () -> Void
 
     @State private var capturedKeyCode: Int?
     @State private var capturedModifiers: UInt64?
     @State private var hotkeyStyle: ProcessingMode.HotkeyStyle
+    @State private var releaseAllKeys: Bool
     @State private var isListening: Bool
     @State private var eventMonitor: Any?
     @State private var pendingModifierCode: Int?
@@ -1097,7 +1122,7 @@ struct HotkeyRecordingSheet: View {
         checkDuplicateInMode: @escaping (Int?, UInt64?) -> Bool,
         checkPrefixConflict: @escaping (Int?, UInt64?) -> HotkeyPrefixConflict?,
         checkReservedConflict: ((Int?, UInt64?) -> String?)? = nil,
-        onConfirm: @escaping (Int, UInt64?, ProcessingMode.HotkeyStyle) -> Void,
+        onConfirm: @escaping (Int, UInt64?, ProcessingMode.HotkeyStyle, Bool) -> Void,
         onCancel: @escaping () -> Void
     ) {
         self.target = target
@@ -1108,6 +1133,7 @@ struct HotkeyRecordingSheet: View {
         self.onConfirm = onConfirm
         self.onCancel = onCancel
         _hotkeyStyle = State(initialValue: target.initialStyle)
+        _releaseAllKeys = State(initialValue: target.initialReleaseAllKeys)
         // When editing an existing binding, prefill it and skip the listening state.
         _capturedKeyCode = State(initialValue: target.initialKeyCode)
         _capturedModifiers = State(initialValue: target.initialModifiers)
@@ -1121,6 +1147,15 @@ struct HotkeyRecordingSheet: View {
     /// hotkey is not a single modifier (fn, Right Option, …).
     private var isDoubleTapAvailable: Bool {
         Self.isDoubleTapAvailable(forKeyCode: capturedKeyCode, modifiers: capturedModifiers)
+    }
+
+    private var showsReleaseAllKeys: Bool {
+        guard !target.isManualInput, hotkeyStyle == .hold, let capturedKeyCode else { return false }
+        return ModeBinding.supportsReleaseAllKeys(keyCode: capturedKeyCode, modifiers: capturedModifiers)
+    }
+
+    static var releaseAllKeysLabel: String {
+        L("松开所有按键后结束录音", "Stop recording when all shortcut keys are released")
     }
 
     static func isDoubleTapAvailable(forKeyCode capturedKeyCode: Int?, modifiers capturedModifiers: UInt64?) -> Bool {
@@ -1296,6 +1331,12 @@ struct HotkeyRecordingSheet: View {
                         }
                     }
 
+                    if showsReleaseAllKeys {
+                        Toggle(Self.releaseAllKeysLabel, isOn: $releaseAllKeys)
+                            .font(.system(size: 12))
+                            .toggleStyle(.switch)
+                    }
+
                     if !isDoubleTapAvailable {
                         Text(L(
                             "「按两下开关」仅适用于单独一个修饰键，如 fn、右 ⌥",
@@ -1355,7 +1396,7 @@ struct HotkeyRecordingSheet: View {
                 Button(L("确认", "Confirm")) {
                     guard let code = capturedKeyCode, !isDuplicateInMode, reservedConflict == nil else { return }
                     cleanup()
-                    onConfirm(code, capturedModifiers, hotkeyStyle)
+                    onConfirm(code, capturedModifiers, hotkeyStyle, showsReleaseAllKeys && releaseAllKeys)
                 }
                 .buttonStyle(.tf(.primary))
                 .disabled(capturedKeyCode == nil || isDuplicateInMode || reservedConflict != nil)
@@ -1529,6 +1570,7 @@ struct HotkeyRecordingSheet: View {
 
 private struct PunctuationModeSection: View, SettingsCardHelpers {
     @Binding var selection: ModePunctuationMode
+    var showsAutoReturn = false
 
     private let options: [(value: String, label: String)] = [
         (ModePunctuationMode.inherit.rawValue, L("跟随通用设置", "Follow General Settings")),
@@ -1556,7 +1598,34 @@ private struct PunctuationModeSection: View, SettingsCardHelpers {
                     options: options
                 )
             }
+            if showsAutoReturn {
+                SettingsDivider()
+                QuickModeAutoReturnRow()
+            }
         }
+    }
+}
+
+struct QuickModeAutoReturnRow: View, SettingsCardHelpers {
+    @AppStorage var isEnabled: Bool
+    @AppStorage private var language: AppLanguage
+
+    init(store: UserDefaults = .standard) {
+        _isEnabled = AppStorage(wrappedValue: false, "tf_quickModeAutoReturn", store: store)
+        _language = AppStorage(wrappedValue: AppLanguage.current, "tf_language", store: store)
+    }
+
+    var copy: (label: String, warning: String) {
+        switch language {
+        case .zh:
+            return ("粘贴后自动按回车", "此设置适用于所有应用。按回车可能会立即发送消息或提交命令。")
+        case .en:
+            return ("Press Return after pasting", "Applies in every app. Pressing Return may immediately send a message or submit a command.")
+        }
+    }
+
+    var body: some View {
+        settingsToggleRow(copy.label, subtitle: copy.warning, isOn: $isEnabled)
     }
 }
 

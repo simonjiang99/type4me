@@ -15,6 +15,7 @@ struct RecordingTarget: Identifiable {
     let initialKeyCode: Int?
     let initialModifiers: UInt64?
     let initialStyle: ProcessingMode.HotkeyStyle
+    var initialReleaseAllKeys = false
     var isManualInput = false
 }
 
@@ -162,6 +163,9 @@ enum ModeHotkeyEditing {
     ) -> (Int?, UInt64?) -> String? {
         { code, mods in
             guard let code else { return nil }
+            if PasteLastResultShortcut.conflictsWithSavedShortcut(keyCode: code, modifiers: mods) {
+                return PasteLastResultShortcut.title
+            }
             if !target.isManualInput,
                ManualInputSettings.matches(keyCode: code, modifiers: mods, modes: ModeStorage().load()) {
                 return L("手动输入", "Manual Input")
@@ -207,10 +211,13 @@ enum ModeHotkeyEditing {
         keyCode code: Int,
         modifiers mods: UInt64?,
         style: ProcessingMode.HotkeyStyle,
+        releaseAllKeys: Bool = false,
         to modes: inout [ProcessingMode],
         for target: RecordingTarget
     ) {
         let style = ProcessingMode.HotkeyStyle.isAvailable(style, forKeyCode: code, modifiers: mods) ? style : .toggle
+        let releaseAllKeys = releaseAllKeys && style == .hold
+            && ModeBinding.supportsReleaseAllKeys(keyCode: code, modifiers: mods)
         removeConflictingBindings(
             keyCode: code, modifiers: mods, from: &modes, excludingModeID: target.modeId
         )
@@ -220,9 +227,10 @@ enum ModeHotkeyEditing {
                 modes[idx].hotkeyBindings[bIdx].keyCode = code
                 modes[idx].hotkeyBindings[bIdx].modifiers = mods
                 modes[idx].hotkeyBindings[bIdx].style = style
+                modes[idx].hotkeyBindings[bIdx].releaseAllKeys = releaseAllKeys
             } else {
                 modes[idx].hotkeyBindings.append(
-                    HotkeyBinding(keyCode: code, modifiers: mods, style: style)
+                    HotkeyBinding(keyCode: code, modifiers: mods, style: style, releaseAllKeys: releaseAllKeys)
                 )
             }
         }

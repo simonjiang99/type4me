@@ -22,6 +22,7 @@ struct Type4MeApp: App {
                 .environment(appDelegate.appUpdater)
                 .environment(appDelegate.navigationModel)
                 .environment(appDelegate.askAnythingCoordinator)
+                .environment(appDelegate.permissionGuideModel)
         }
         .defaultSize(width: 1200, height: 800)
         .defaultPosition(.center)
@@ -126,6 +127,17 @@ enum RecordingStartSource: String {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
+    override init() {
+        super.init()
+        appUpdater.isBusy = { [weak self] in
+            guard let self else { return false }
+            return self.isTakingInput || !self.askAnythingCoordinator.canStartNewConversation
+                || SettingsDraftCoordinator.shared.hasUnsavedChanges
+                // The app cannot quit while a sheet is open.
+                || NSApp.modalWindow != nil || NSApp.windows.contains { $0.attachedSheet != nil }
+        }
+    }
+
     let appState = AppState()
     let appUpdater = AppUpdater()
     let permissionGuideModel = PermissionGuideModel()
@@ -141,7 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var selectionAskController: SelectionAskController?
     private lazy var recordingControlCoordinator = RecordingControlCoordinator(
         onFollowUpAction: { [weak self] action in
-            self?.selectionAskController?.handleActiveRecordingAction(action) == true
+            self?.handleAskAnythingRecordingAction(action) == true
         }
     ) { [weak self] action in
         self?.performStandardRecordingAction(action)
@@ -169,6 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSLog("[Type4Me] applicationDidFinishLaunching")
+        LoginItemRegistrationPolicy.prepareForLaunch()
         // Restore system volume if previous session crashed while volume was lowered
         SystemVolumeManager.restoreIfNeeded()
         #if HAS_CLOUD_SUBSCRIPTION
@@ -211,8 +224,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // only one that writes history.db. Starting backups only now keeps the
             // launch snapshot a copy of the data the app will actually run on.
             self?.startDataBackupScheduler()
+            self?.startSync()
         }
         Task { await askAnythingCoordinator.restoreAfterLaunch() }
+        // The Ask Anything page starts recordings through the coordinator before
+        // the selection-ask panel has ever been created, so wire its runtime now.
+        configureAskAnythingRuntime()
         let appState = self.appState
 
         SoundFeedback.warmUp()
@@ -312,7 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case .transcript(let transcript):
                         appState.setLiveTranscript(transcript)
                     case .completed:
-                        self.selectionAskController?.recordingDidEnd(.finish)
+                        self.askAnythingRecordingDidEnd(.finish)
                         if await session.stoppedByMaxDuration {
                             appState.stopRecording(reason: .maxDuration)
                         } else {
@@ -400,7 +417,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         self.safeResetHotkeyState()
                     case .error(let error):
                         appState.showError(self.userFacingMessage(for: error))
-                        self.selectionAskController?.recordingDidEnd(.cancel)
+                        self.askAnythingRecordingDidEnd(.cancel)
                         self.hotkeyManager.isProcessing = false
                         self.safeResetHotkeyState()
                     }
@@ -424,6 +441,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Start periodic update checking
         UpdateChecker.shared.startPeriodicChecking(appState: appState)
         LLMPricingSyncService.shared.start()
+        appUpdater.onInstallFailure = { [weak self] in
+            self?.navigationModel.selectedTab = .about
+            self?.presentSettings()
+        }
         appUpdater.checkPostUpdateStatus()
 
         // Reconcile current mode against the active provider before hotkeys are registered.
@@ -442,6 +463,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         NotificationCenter.default.addObserver(
             forName: .manualInputSettingsDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshModeAvailability() }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: .pasteLastResultShortcutDidChange, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshModeAvailability() }
         }
@@ -850,6 +877,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         askAnythingCoordinator.updateFollowUpShortcutHint(hint)
     }
 
+    private func configureAskAnythingRuntime() {
+        askAnythingCoordinator.configureRuntime(
+            onStartFollowUp: { [weak self] requestContext in
+                self?.startSelectionAskFollowUp(requestContext: requestContext) ?? false
+            },
+            onStartNewQuestion: { [weak self] requestContext in
+                self?.startSelectionAskFollowUp(requestContext: requestContext) ?? false
+            },
+            onFinishFollowUp: { [weak self] in
+                self?.finishSelectionAskFollowUp()
+            },
+            onCancelFollowUp: { [weak self] in
+                self?.cancelSelectionAskFollowUp()
+            }
+        )
+    }
+
+    /// Finishes or cancels an Ask Anything recording through the shared
+    /// coordinator, which also owns recordings started from the main window
+    /// while no selection-ask panel exists.
+    private func handleAskAnythingRecordingAction(_ action: RecordingControlAction) -> Bool {
+        switch action {
+        case .finish: askAnythingCoordinator.finishActiveFollowUp()
+        case .cancel: askAnythingCoordinator.cancelActiveFollowUp()
+        }
+    }
+
+    private func askAnythingRecordingDidEnd(_ action: RecordingControlAction) {
+        if let selectionAskController {
+            selectionAskController.recordingDidEnd(action)
+        } else {
+            askAnythingCoordinator.recordingDidEnd(action)
+        }
+    }
+
     @discardableResult
     private func ensureSelectionAskController() -> SelectionAskController {
         if let selectionAskController { return selectionAskController }
@@ -1076,7 +1138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if capturedMode.executionKind == .selectionAsk,
                    MainActor.assumeIsolated({ self.askAnythingCoordinator.isRecordingFollowUp }) {
                     _ = MainActor.assumeIsolated {
-                        self.selectionAskController?.handleActiveRecordingAction(.finish)
+                        self.handleAskAnythingRecordingAction(.finish)
                     }
                     return
                 }
@@ -1149,6 +1211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     keyCode: CGKeyCode(hk.keyCode),
                     modifiers: CGEventFlags(rawValue: hk.modifiers ?? 0),
                     style: hk.style,
+                    releaseAllKeys: hk.releaseAllKeys,
                     onStart: onStart,
                     onStop: onStop,
                     onAbort: onAbort
@@ -1225,6 +1288,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 modifiers: CGEventFlags(rawValue: key.modifiers ?? 0), style: .toggle,
                 onStart: toggle, onStop: toggle,
                 onAbort: { [weak self] in MainActor.assumeIsolated { self?.cancelManualInput() } }))
+        }
+        if let key = PasteLastResultShortcut.load(),
+           PasteLastResultShortcut.conflict(keyCode: key.keyCode, modifiers: key.modifiers, modes: availableModes) == nil {
+            bindings.append(ModeBinding(
+                bindingId: key.id, owner: .globalAction(.pasteLastResult), keyCode: CGKeyCode(key.keyCode),
+                modifiers: CGEventFlags(rawValue: key.modifiers ?? 0), style: .toggle,
+                onStart: { [weak self] in MainActor.assumeIsolated { self?.pasteLastResult() } },
+                onStop: {}
+            ))
         }
         hotkeyManager.onManualModePress = { [weak self] id in
             MainActor.assumeIsolated {
@@ -1320,7 +1392,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.askAnythingCoordinator.isRecordingFollowUp
             }) {
                 return MainActor.assumeIsolated {
-                    self.selectionAskController?.handleActiveRecordingAction(.cancel) == true
+                    self.handleAskAnythingRecordingAction(.cancel)
                 }
             }
             let phase = appState.barPhase
@@ -1351,16 +1423,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
 
-        // Sync ESC abort enabled setting to HotkeyManager
-        syncESCAbortSetting()
-        NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { [weak self] in
-                self?.syncESCAbortSetting()
+    }
+
+    private func pasteLastResult() {
+        guard MenuBarPresentation.canStartRecording(in: appState.barPhase) else { return }
+        guard let target = LastResultPasteTarget.capture() else {
+            showPasteLastResultOutcome(.unavailable)
+            return
+        }
+        Task {
+            let outcome = await session.pasteLastResult(into: target)
+            if MenuBarPresentation.canStartRecording(in: appState.barPhase) {
+                showPasteLastResultOutcome(outcome)
             }
+        }
+    }
+
+    private func showPasteLastResultOutcome(_ outcome: LastResultPasteOutcome) {
+        switch outcome {
+        case .inserted:
+            break
+        case .noResult:
+            appState.showTransientNotification(L("暂无可粘贴的结果", "No dictation result to paste"))
+        case .unavailable:
+            appState.showTransientNotification(L("无法在当前输入框粘贴", "Can't paste into the current field"))
+        case .unconfirmed:
+            appState.showTransientNotification(L("请检查上一条结果是否已粘贴", "Check whether the last result was pasted"))
         }
     }
 
@@ -1486,10 +1574,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
-    }
-
-    private func syncESCAbortSetting() {
-        hotkeyManager.isESCAbortEnabled = true
     }
 
     private var retryTimer: Timer?
@@ -1841,7 +1925,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func startSync() {
+        SyncController.shared.start(.init(
+            appState: appState,
+            askAnythingStore: askAnythingStore,
+            isBusy: { [weak self] in
+                self?.isTakingInput ?? true
+            }
+        ))
+    }
+
+    /// A dictation is being recorded, processed or edited.
+    private var isTakingInput: Bool {
+        ![.hidden, .done, .error].contains(appState.barPhase) || isEditingManualInput
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        appUpdater.appWillTerminate()
+        SyncController.shared.stop()
         hotkeyManager.stop()
         inputDeviceChangeObservers.forEach(NotificationCenter.default.removeObserver)
         inputDeviceChangeObservers.removeAll()

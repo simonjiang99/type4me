@@ -14,7 +14,8 @@ struct ASRProviderDetailView: View, SettingsCardHelpers {
     @State private var customASRModeFields: Set<String> = []
     @State private var asrTestStatus: SettingsTestStatus = .idle
     @State private var testTask: Task<Void, Never>?
-    @State private var volcResourceHint: String?
+    @State private var didTestVolcanoModel1 = false
+    @State private var draftRegistration: SettingsDraftCoordinator.Registration?
 
     private var isDirty: Bool {
         asrCredentialValues != savedASRValues
@@ -131,8 +132,11 @@ struct ASRProviderDetailView: View, SettingsCardHelpers {
                 (L("API Key", "API Key"), L("获取", "get"), URL(string: "https://elevenlabs.io/app/settings/api-keys")!),
             ]
         case .gemini:
+            let docsURL = draftRecognitionMode == .batch
+                ? "https://ai.google.dev/gemini-api/docs/speech-to-text"
+                : "https://ai.google.dev/gemini-api/docs/live-api/live-transcribe"
             return [
-                (L("官方文档", "Docs"), L("查看", "view"), URL(string: "https://ai.google.dev/gemini-api/docs/live-api/live-transcribe")!),
+                (L("官方文档", "Docs"), L("查看", "view"), URL(string: docsURL)!),
                 ("API Key", L("获取", "get"), URL(string: "https://aistudio.google.com/app/apikey")!),
                 (L("定价与限制", "Pricing & Limits"), L("查看", "view"), URL(string: "https://ai.google.dev/gemini-api/docs/pricing")!),
             ]
@@ -198,6 +202,16 @@ struct ASRProviderDetailView: View, SettingsCardHelpers {
             return [
                 (L("接入文档", "Setup guide"), L("查看", "view"), stepFunRealtimeDocsURL),
                 ("API Key", L("获取", "get"), stepFunPlatformURL.appendingPathComponent("interface-key")),
+            ]
+        case .deepseek:
+            let docsURL = L(
+                "https://api-docs.deepseek.com/zh-cn/guides/asr/",
+                "https://api-docs.deepseek.com/guides/asr/"
+            )
+            return [
+                ("API Key", L("获取", "get"), URL(string: "https://platform.deepseek.com/api_keys")!),
+                (L("文档", "Docs"), L("查看", "view"), URL(string: docsURL)!),
+                (L("定价", "Pricing"), L("查看", "view"), URL(string: docsURL + "#billing")!),
             ]
         case .mimo:
             return [
@@ -281,6 +295,11 @@ struct ASRProviderDetailView: View, SettingsCardHelpers {
                 "实时流式识别使用开放平台按量付费 API Key；可选择中国站或全球站，使用 StepAudio 2.5 流式模型。",
                 "Real-time streaming recognition uses a standard pay-as-you-go API key. Choose the China or Global site; uses StepAudio 2.5 streaming model."
             )
+        case .deepseek:
+            return L(
+                "结束录音后提交完整音频，不支持边说边出字。自动识别中、粤、英、日、韩等 21 种语言，单次录音最长 2 分钟（最大 8 MiB），暂不支持热词参数。",
+                "Submits the complete recording when you stop; live transcription is not supported. Automatically detects 21 languages (including Mandarin, Cantonese, English, Japanese, and Korean), up to 2 minutes (8 MiB) per recording. Hotwords are not supported."
+            )
         case .mimo:
             return L(
                 "结束录音后提交完整录音；MiMo 的流式模式仅流式返回识别文本，不支持录音期间实时上传。",
@@ -332,12 +351,13 @@ struct ASRProviderDetailView: View, SettingsCardHelpers {
             registerDraftParticipant()
         }
         .onDisappear {
-            draftCoordinator?.unregister(.asrCredentials)
+            testTask?.cancel()
+            draftCoordinator?.unregister(draftRegistration)
         }
         .onChange(of: provider) { _, newProvider in
             testTask?.cancel()
             asrTestStatus = .idle
-            volcResourceHint = nil
+            didTestVolcanoModel1 = false
             loadCredentials()
             refreshModelStatus()
             registerDraftParticipant()
@@ -345,7 +365,7 @@ struct ASRProviderDetailView: View, SettingsCardHelpers {
     }
 
     private func registerDraftParticipant() {
-        draftCoordinator?.register(
+        draftRegistration = draftCoordinator?.register(
             .asrCredentials,
             isDirty: { isDirty },
             save: { saveCredentials() },
@@ -496,8 +516,8 @@ struct ASRProviderDetailView: View, SettingsCardHelpers {
                 }
             }
 
-            if let hint = volcResourceHint {
-                Text(hint)
+            if didTestVolcanoModel1 {
+                Text(L("模型 1.0 测试通过", "Model 1.0 passed the connection test"))
                     .font(.system(size: 11))
                     .foregroundStyle(TF.settingsAccentAmber)
                     .padding(.horizontal, 2)
@@ -584,13 +604,23 @@ struct ASRProviderDetailView: View, SettingsCardHelpers {
         }
     }
 
+    private func setCredentialValue(_ value: String, for key: String) {
+        let previous = asrCredentialValues.updateValue(value, forKey: key)
+        guard provider == .volcano, previous != value else { return }
+        // The automatic resource was validated against the previous draft.
+        asrCredentialValues.removeValue(forKey: "resolvedResourceId")
+        testTask?.cancel()
+        asrTestStatus = .idle
+        didTestVolcanoModel1 = false
+    }
+
     @ViewBuilder
     private func credentialFieldRow(_ field: CredentialField) -> some View {
         if field.isMultiline {
             let binding = Binding<String>(
                 get: { asrCredentialValues[field.key] ?? field.defaultValue },
                 set: {
-                    asrCredentialValues[field.key] = $0
+                    setCredentialValue($0, for: field.key)
                 }
             )
             settingsMultilineField(field.label, subtitle: field.hint, text: binding, prompt: field.placeholder)
@@ -614,17 +644,17 @@ struct ASRProviderDetailView: View, SettingsCardHelpers {
                 set: { newValue in
                     if newValue == CredentialField.customValue {
                         customASRModeFields.insert(field.key)
-                        asrCredentialValues[field.key] = ""
+                        setCredentialValue("", for: field.key)
                     } else {
                         customASRModeFields.remove(field.key)
-                        asrCredentialValues[field.key] = newValue
+                        setCredentialValue(newValue, for: field.key)
                     }
                 }
             )
             let customBinding = Binding<String>(
                 get: { asrCredentialValues[field.key] ?? "" },
                 set: {
-                    asrCredentialValues[field.key] = $0
+                    setCredentialValue($0, for: field.key)
                 }
             )
             settingsOptionRow(field.label, controlWidth: SettingsControlWidth.input) {
@@ -653,7 +683,7 @@ struct ASRProviderDetailView: View, SettingsCardHelpers {
                     }
                 }
             }
-        } else if !field.options.isEmpty {
+        } else if !field.options.isEmpty && field.isSegmented {
             let pickerBinding = Binding<String>(
                 get: {
                     let val = asrCredentialValues[field.key] ?? ""
@@ -663,12 +693,32 @@ struct ASRProviderDetailView: View, SettingsCardHelpers {
                     asrCredentialValues[field.key] = $0
                 }
             )
+            settingsOptionRow(
+                field.label,
+                subtitle: field.hint,
+                controlWidth: SettingsControlWidth.inlineSegmented
+            ) {
+                settingsInlineSegmentedPicker(
+                    selection: pickerBinding,
+                    options: field.options.map { ($0.value, $0.label) }
+                )
+            }
+        } else if !field.options.isEmpty {
+            let pickerBinding = Binding<String>(
+                get: {
+                    let val = asrCredentialValues[field.key] ?? ""
+                    return val.isEmpty ? field.defaultValue : val
+                },
+                set: {
+                    setCredentialValue($0, for: field.key)
+                }
+            )
             settingsPickerField(field.label, selection: pickerBinding, options: field.options)
         } else if field.isSecure {
             let binding = Binding<String>(
                 get: { asrCredentialValues[field.key] ?? "" },
                 set: {
-                    asrCredentialValues[field.key] = $0
+                    setCredentialValue($0, for: field.key)
                 }
             )
             settingsSecureField(
@@ -683,7 +733,7 @@ struct ASRProviderDetailView: View, SettingsCardHelpers {
                     return val.isEmpty ? field.defaultValue : val
                 },
                 set: {
-                    asrCredentialValues[field.key] = $0
+                    setCredentialValue($0, for: field.key)
                 }
             )
             settingsField(field.label, subtitle: field.hint, text: binding, prompt: field.placeholder)
@@ -963,10 +1013,11 @@ struct ASRProviderDetailView: View, SettingsCardHelpers {
     }
 
     private func revertCredentials() {
+        testTask?.cancel()
         asrCredentialValues = savedASRValues
         syncCustomASRModeFields()
         asrTestStatus = .idle
-        volcResourceHint = nil
+        didTestVolcanoModel1 = false
     }
 
     private func handleSetAsDefault() {
@@ -983,7 +1034,7 @@ struct ASRProviderDetailView: View, SettingsCardHelpers {
     private func testASRConnection() {
         testTask?.cancel()
         asrTestStatus = .testing
-        volcResourceHint = nil
+        didTestVolcanoModel1 = false
         let testValues = effectiveASRValues
         let currentProvider = provider
 
@@ -1020,51 +1071,40 @@ struct ASRProviderDetailView: View, SettingsCardHelpers {
 
     private func testVolcanoWithAutoResource(baseValues: [String: String]) async {
         let options = currentASRRequestOptions(enablePunc: false)
-        let seedId = VolcanoASRConfig.resourceIdSeedASR
-        let bigId = VolcanoASRConfig.resourceIdBigASR
+        let candidates = [
+            (VolcanoASRConfig.resourceIdSeedASR, "2.0"),
+            (VolcanoASRConfig.resourceIdBigASR, "1.0"),
+        ]
+        var failures: [String] = []
 
-        let seedLatency = await testVolcResource(baseValues: baseValues, resourceId: seedId, options: options)
-        guard !Task.isCancelled else { return }
-
-        if let seedLatency {
-            asrCredentialValues["resolvedResourceId"] = seedId
-            asrTestStatus = .success(seedLatency)
-            onTestSucceeded?(seedLatency)
-            return
+        for (resourceId, version) in candidates {
+            guard !Task.isCancelled, effectiveASRValues == baseValues else { return }
+            var values = baseValues
+            values["resourceId"] = resourceId
+            guard let config = VolcanoASRConfig(credentials: values) else {
+                asrTestStatus = .failed(L("请检查鉴权凭证", "Check your credentials"))
+                return
+            }
+            do {
+                let start = ContinuousClock.now
+                try await ASRProviderRegistry.validateCredentials(for: .volcano, config: config, options: options)
+                guard !Task.isCancelled, effectiveASRValues == baseValues else { return }
+                let latency = ContinuousClock.now - start
+                asrCredentialValues["resolvedResourceId"] = resourceId
+                asrTestStatus = .success(latency)
+                onTestSucceeded?(latency)
+                if resourceId == VolcanoASRConfig.resourceIdBigASR {
+                    didTestVolcanoModel1 = true
+                }
+                return
+            } catch {
+                guard !Task.isCancelled, effectiveASRValues == baseValues else { return }
+                let reason = Self.describeConnectionError(error)
+                failures.append(L("模型 \(version) — \(reason)", "Model \(version) — \(reason)"))
+            }
         }
 
-        let bigLatency = await testVolcResource(baseValues: baseValues, resourceId: bigId, options: options)
-        guard !Task.isCancelled else { return }
-
-        if let bigLatency {
-            asrCredentialValues["resolvedResourceId"] = bigId
-            asrTestStatus = .success(bigLatency)
-            onTestSucceeded?(bigLatency)
-            volcResourceHint = L(
-                "当前使用大模型版本，开通「模型 2.0」可节省约 80% 费用，识别效果相同",
-                "Using bigmodel tier. Enable \"Model 2.0\" for ~80% cost savings with identical quality"
-            )
-            return
-        }
-
-        asrTestStatus = .failed(L("连接失败，请检查鉴权凭证", "Connection failed, check credentials"))
-    }
-
-    /// Returns the connection latency when the resource accepts the credentials, `nil` otherwise.
-    private func testVolcResource(baseValues: [String: String], resourceId: String, options: ASRRequestOptions) async -> Duration? {
-        var values = baseValues
-        values["resourceId"] = resourceId
-        guard let config = VolcanoASRConfig(credentials: values) else { return nil }
-        let client = VolcASRClient()
-        do {
-            let start = ContinuousClock.now
-            try await client.connect(config: config, options: options)
-            let latency = ContinuousClock.now - start
-            await client.disconnect()
-            return latency
-        } catch {
-            return nil
-        }
+        asrTestStatus = .failed(failures.joined(separator: "\n"))
     }
 
     private static func describeConnectionError(_ error: Error) -> String {
@@ -1109,11 +1149,10 @@ struct ASRProviderDetailView: View, SettingsCardHelpers {
     }
 
     private func currentASRRequestOptions(enablePunc: Bool) -> ASRRequestOptions {
-        let biasSettings = ASRBiasSettingsStorage.load()
-        return ASRRequestOptions(
+        ASRRequestOptions(
             enablePunc: enablePunc,
             hotwords: HotwordStorage.load(),
-            boostingTableID: biasSettings.boostingTableID,
+            boostingTableID: ASRBiasSettingsStorage.boostingTableID(for: provider),
             bypassProxy: ProxyBypassMode.current.bypassASR
         )
     }

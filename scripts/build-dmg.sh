@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && /bin/pwd -P)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && /bin/pwd -P)"
-APP_VERSION="${APP_VERSION:-3.2.0}"
+APP_VERSION="${APP_VERSION:-3.4.2}"
 APP_FLAVOR="${APP_FLAVOR:-public}"  # public or personal
 VARIANT="${VARIANT:-pure}"          # pure, official, local, or cloud(alias pure)
 ARCH="${ARCH:-}"                    # arm64 or universal (default: universal for pure/official, arm64 for local)
@@ -191,6 +191,10 @@ xattr -cr "$APP"
 
 COMMON=(--force --options runtime --timestamp="$TIMESTAMP_URL" --sign "$SIGNING_IDENTITY")
 if [ "$SIGNING_IDENTITY" != "-" ]; then
+    bash "$SCRIPT_DIR/icloud-entitlements.sh" \
+        "$APP" "$SIGNING_IDENTITY" "$APP_ENTITLEMENTS" "$OUT_DIR/app-entitlements.plist"
+    APP_ENTITLEMENTS="$OUT_DIR/app-entitlements.plist"
+
     echo "Re-signing nested code inside-out..."
 
     if [ -d "$APP/Contents/Frameworks" ]; then

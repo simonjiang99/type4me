@@ -7,25 +7,17 @@ enum KeychainService {
     private static var cachedCredentials: [String: Any]?
 
     #if DEBUG
-    private static let runningUnderXCTest: Bool = {
-        let process = ProcessInfo.processInfo
-        let processName = process.processName.lowercased()
-        return process.environment["XCTestConfigurationFilePath"] != nil
-            || processName == "xctest"
-            || processName.hasSuffix("packagetests")
-            || (CommandLine.arguments.first?.contains(".xctest") == true)
-    }()
-    private static let keychainScalarService = runningUnderXCTest
+    private static let keychainScalarService = AppDataLocation.isRunningTests
         ? "com.type4me.tests.scalar"
         : "com.type4me.scalar"
-    private static let keychainGroupedService = runningUnderXCTest
+    private static let keychainGroupedService = AppDataLocation.isRunningTests
         ? "com.type4me.tests.grouped"
         : "com.type4me.grouped"
     private static let credentialsDirectoryName = AppDataLocation.profileDirectoryName
 
     /// Exposed internally so tests can fail fast instead of ever touching the
     /// production credential namespace or Application Support file.
-    static var isUsingTestStorage: Bool { runningUnderXCTest }
+    static var isUsingTestStorage: Bool { AppDataLocation.isRunningTests }
     #else
     private static let keychainScalarService = "com.type4me.scalar"
     private static let keychainGroupedService = "com.type4me.grouped"
@@ -630,6 +622,83 @@ enum KeychainService {
         return object
     }
 
+    // MARK: - Sync
+
+    struct SyncedCredential: Equatable, Sendable {
+        var plain: [String: String]
+        var secure: [String: String]
+    }
+
+    struct SyncedCredentials: Sendable {
+        var byStorageKey: [String: SyncedCredential]
+        var isFileMissing: Bool
+    }
+
+    /// Providers that only make sense on the Mac they run on: bundled models
+    /// (their credentials are local paths) and the local Magpie gateway.
+    private static let syncableStorageKeys: [String] =
+        ASRProvider.allCases.filter { ![.sherpa, .apple].contains($0) }.map(asrStorageKey(for:))
+        + LLMProvider.allCases.filter { !["localQwen", "magpie"].contains($0.rawValue) }.map(llmStorageKey(for:))
+
+    /// Throws when the Keychain cannot be read (a locked Mac, for example).
+    /// Everywhere else that reads as "no key", but sync would pass it on and
+    /// erase the key on the user's other Macs.
+    static func credentialsForSync() throws -> SyncedCredentials {
+        lock.lock()
+        defer { lock.unlock() }
+        let dict = _loadAllUnlocked()
+        var result: [String: SyncedCredential] = [:]
+        for key in syncableStorageKeys {
+            let credential = SyncedCredential(
+                plain: stringDictionary(dict[key]),
+                secure: try loadSecureValuesOrThrow(account: key)
+            )
+            if !credential.plain.isEmpty || !credential.secure.isEmpty { result[key] = credential }
+        }
+        return SyncedCredentials(
+            byStorageKey: result,
+            isFileMissing: !FileManager.default.fileExists(atPath: credentialsFileURL.path)
+        )
+    }
+
+    /// Stores both halves as sent. Going through `saveASRCredentials` would put a
+    /// secret this build does not know about into the plaintext file.
+    static func applySyncedCredential(_ credential: SyncedCredential, storageKey: String) throws {
+        guard syncableStorageKeys.contains(storageKey) else { return }
+        do {
+            lock.lock()
+            defer { lock.unlock() }
+            var dict = _loadAllUnlocked()
+            if credential.secure.isEmpty {
+                _ = deleteSecureValue(service: keychainGroupedService, account: storageKey)
+            } else if try loadSecureValuesOrThrow(account: storageKey) != credential.secure {
+                try saveSecureValues(credential.secure, account: storageKey)
+            }
+            dict[storageKey] = credential.plain.isEmpty ? nil : credential.plain
+            try saveAll(dict)
+            cachedCredentials = dict
+        }
+        NotificationCenter.default.post(name: .credentialsDidChange, object: nil)
+    }
+
+    private static func loadSecureValuesOrThrow(account: String) throws -> [String: String] {
+        var query = keychainQuery(service: keychainGroupedService, account: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        switch SecItemStore.current.copyMatching(query as CFDictionary, &result) {
+        case errSecSuccess:
+            guard let data = result as? Data,
+                  let values = try JSONSerialization.jsonObject(with: data) as? [String: String]
+            else { throw KeychainError.invalidEncoding }
+            return values
+        case errSecItemNotFound:
+            return [:]
+        case let status:
+            throw KeychainError.readFailed(status)
+        }
+    }
+
     private static func saveSecureData(_ data: Data, service: String, account: String) throws {
         let query = keychainQuery(service: service, account: account)
         let attributes: [String: Any] = [
@@ -637,17 +706,17 @@ enum KeychainService {
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked,
         ]
 
-        let status = SecItemCopyMatching(query as CFDictionary, nil)
+        let status = SecItemStore.current.copyMatching(query as CFDictionary, nil)
         switch status {
         case errSecSuccess:
-            let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+            let updateStatus = SecItemStore.current.update(query as CFDictionary, attributes as CFDictionary)
             guard updateStatus == errSecSuccess else {
                 throw KeychainError.saveFailed(updateStatus)
             }
         case errSecItemNotFound:
             var addQuery = query
             addQuery.merge(attributes) { _, new in new }
-            let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+            let addStatus = SecItemStore.current.add(addQuery as CFDictionary)
             guard addStatus == errSecSuccess else {
                 throw KeychainError.saveFailed(addStatus)
             }
@@ -662,14 +731,14 @@ enum KeychainService {
         query[kSecMatchLimit as String] = kSecMatchLimitOne
 
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = SecItemStore.current.copyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess else { return nil }
         return result as? Data
     }
 
     @discardableResult
     private static func deleteSecureValue(service: String, account: String) -> Bool {
-        let status = SecItemDelete(keychainQuery(service: service, account: account) as CFDictionary)
+        let status = SecItemStore.current.delete(keychainQuery(service: service, account: account) as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound
     }
 
@@ -957,4 +1026,5 @@ enum KeychainService {
 enum KeychainError: Error {
     case invalidEncoding
     case saveFailed(OSStatus)
+    case readFailed(OSStatus)
 }

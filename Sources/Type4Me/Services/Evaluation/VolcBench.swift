@@ -247,10 +247,7 @@ enum VolcBench {
         var options = options
         options.contextHistoryLength = tuning.contextHistoryLength
         let payload = VolcProtocol.buildClientRequest(uid: config.uid, options: options, tuning: tuning)
-        let initMessage = VolcProtocol.encodeMessage(
-            header: VolcHeader(messageType: .fullClientRequest, flags: .noSequence, serialization: .json, compression: .none),
-            payload: payload
-        )
+        let initMessage = VolcProtocol.encodeFullClientRequest(payload: payload)
         let session = URLSession(configuration: options.urlSessionConfiguration)
         let task = session.webSocketTask(with: request)
         task.maximumMessageSize = 16 * 1024 * 1024
@@ -306,7 +303,7 @@ enum VolcBench {
                 break
             }
             guard let response = try? VolcProtocol.decodeServerResponse(data) else { continue }
-            let isFinal = response.header.flags == .asyncFinal
+            let isFinal = response.header.flags.marksLastMessage
             let transcript = accumulator.apply(result: response.result, isFinal: isFinal).transcript
             let text = transcript.displayText
             if text != lastText || isFinal {

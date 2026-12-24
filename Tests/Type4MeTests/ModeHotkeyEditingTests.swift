@@ -7,6 +7,21 @@ import XCTest
 /// pure logic that both surfaces now depend on.
 @MainActor
 final class ModeHotkeyEditingTests: XCTestCase {
+    func testPasteShortcutCannotShareModifiersWithAnExistingModifierBinding() {
+        let optionHold = HotkeyBinding(keyCode: 61, modifiers: nil, style: .hold)
+        let optionAndCommand = CGEventFlags([.maskAlternate, .maskCommand]).rawValue
+        XCTAssertTrue(PasteLastResultShortcut.conflicts(with: optionHold, keyCode: 9, modifiers: optionAndCommand))
+        XCTAssertFalse(PasteLastResultShortcut.conflicts(with: optionHold, keyCode: 9, modifiers: CGEventFlags.maskControl.rawValue))
+    }
+
+    func testPasteShortcutAccountsForFnBeingIgnoredOnFunctionKeys() {
+        let control = CGEventFlags.maskControl.rawValue
+        let fnControl = HotkeyBinding(keyCode: 63, modifiers: control, style: .hold)
+        let controlF1 = HotkeyBinding(keyCode: 122, modifiers: control, style: .toggle)
+        XCTAssertTrue(PasteLastResultShortcut.conflicts(with: fnControl, keyCode: 122, modifiers: control))
+        XCTAssertTrue(PasteLastResultShortcut.conflicts(with: controlF1, keyCode: 63, modifiers: control))
+    }
+
 
     private func target(
         modeId: UUID,
@@ -87,6 +102,50 @@ final class ModeHotkeyEditingTests: XCTestCase {
         XCTAssertEqual(updated?.style, .hold)
         // Sibling is untouched.
         XCTAssertEqual(modes[0].hotkeyBindings.first { $0.id == sibling.id }?.keyCode, 21)
+    }
+
+    func testReleaseAllKeysIsPerBindingAndRoundTripsWithLegacyData() throws {
+        let chord = CGEventFlags.maskCommand.rawValue
+        let original = HotkeyBinding(keyCode: 58, modifiers: chord, style: .hold)
+        let sibling = HotkeyBinding(keyCode: 56, modifiers: chord, style: .hold)
+        let mode = ProcessingMode(
+            id: UUID(), name: "A", prompt: "{text}", isBuiltin: false, hotkeyBindings: [original, sibling]
+        )
+        var modes = [mode]
+
+        let legacyData = try JSONEncoder().encode(modes)
+        XCTAssertFalse(String(decoding: legacyData, as: UTF8.self).contains("releaseAllKeys"))
+        modes = try JSONDecoder().decode([ProcessingMode].self, from: legacyData)
+        XCTAssertEqual(modes[0].hotkeyBindings.map(\.releaseAllKeys), [false, false])
+
+        let edit = target(modeId: mode.id, editing: original.id)
+        ModeHotkeyEditing.applyBinding(
+            keyCode: 58, modifiers: chord, style: .hold, releaseAllKeys: true, to: &modes, for: edit
+        )
+        let saved = try JSONEncoder().encode(modes)
+        modes = try JSONDecoder().decode([ProcessingMode].self, from: saved)
+        XCTAssertEqual(modes[0].hotkeyBindings.map(\.id), [original.id, sibling.id])
+        XCTAssertEqual(modes[0].hotkeyBindings.map(\.releaseAllKeys), [true, false])
+
+        ModeHotkeyEditing.applyBinding(
+            keyCode: 58, modifiers: chord, style: .toggle, releaseAllKeys: true, to: &modes, for: edit
+        )
+        XCTAssertFalse(modes[0].hotkeyBindings[0].releaseAllKeys)
+
+        ModeHotkeyEditing.applyBinding(
+            keyCode: 58, modifiers: nil, style: .hold, releaseAllKeys: true, to: &modes, for: edit
+        )
+        XCTAssertFalse(modes[0].hotkeyBindings[0].releaseAllKeys)
+    }
+
+    func testReleaseAllKeysIsOnlyAvailableForKeyboardChords() {
+        let option = CGEventFlags.maskAlternate.rawValue
+        XCTAssertTrue(ModeBinding.supportsReleaseAllKeys(keyCode: 49, modifiers: option))
+        XCTAssertTrue(ModeBinding.supportsReleaseAllKeys(keyCode: 55, modifiers: option))
+        XCTAssertFalse(ModeBinding.supportsReleaseAllKeys(keyCode: 49, modifiers: nil))
+        XCTAssertFalse(ModeBinding.supportsReleaseAllKeys(keyCode: 58, modifiers: option))
+        XCTAssertFalse(ModeBinding.supportsReleaseAllKeys(keyCode: 0x8002, modifiers: option))
+        XCTAssertFalse(ModeBinding.supportsReleaseAllKeys(keyCode: 0x9000, modifiers: option))
     }
 
     // MARK: - Conflict / duplicate checks
