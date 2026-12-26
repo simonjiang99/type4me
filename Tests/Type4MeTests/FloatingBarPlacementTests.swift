@@ -941,9 +941,7 @@ final class FloatingBarPlacementTests: XCTestCase {
 
         // Perform full hide
         controller.hide()
-        // Wait for hide animation (0.25s) to complete orderOut
-        try await Task.sleep(for: .milliseconds(350))
-        XCTAssertFalse(controller.panel.isVisible, "Panel must be ordered out after complete hide")
+        try await waitForAnimation("Panel must be ordered out after complete hide") { !controller.panel.isVisible }
 
         // Secondary show after complete hide must bring panel back
         controller.show()
@@ -959,40 +957,36 @@ final class FloatingBarPlacementTests: XCTestCase {
         controller.show()
         XCTAssertTrue(controller.panel.isVisible)
 
-        // Trigger hide
+        // Call show() right after hide(), so the exit is still running however busy the machine is
         controller.hide()
-        // Mid-flight interruption (hide takes 250ms)
-        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(controller.panel.isVisible)
+        try withInstantWindowAnimations { controller.show() }
         XCTAssertTrue(controller.panel.isVisible)
 
-        // Call show() while fade-out is active
-        controller.show()
-        XCTAssertTrue(controller.panel.isVisible)
-
-        // Wait beyond original hide deadline (350ms total)
+        // Give the superseded hide completion time to arrive
         try await Task.sleep(for: .milliseconds(350))
 
         // The previous hide completion must be superseded, so the panel must remain visible and opaque
         XCTAssertTrue(controller.panel.isVisible, "Panel must remain visible and not be ordered out by stale hide completion")
-        XCTAssertEqual(controller.panel.alphaValue, 1.0, accuracy: 0.05)
+        try await waitForAnimation("Panel must return to full opacity") { controller.panel.alphaValue >= 0.99 }
+        XCTAssertTrue(controller.panel.isVisible)
     }
 
     @MainActor
-    func testFloatingBarControllerRecordingToProcessingKeepsPanelVisibleWithoutReset() async throws {
+    func testFloatingBarControllerRecordingToProcessingKeepsPanelVisibleWithoutReset() throws {
         let appState = AppState()
         let controller = FloatingBarController(state: appState)
         defer { controller.panel.orderOut(nil) }
 
-        appState.startRecording()
-        appState.markRecordingReady()
-        XCTAssertEqual(appState.barPhase, .recording)
-
         // Panel is displayed for recording session
-        controller.show()
+        try withInstantWindowAnimations {
+            appState.startRecording()
+            appState.markRecordingReady()
+            controller.show()
+        }
+        XCTAssertEqual(appState.barPhase, .recording)
         XCTAssertTrue(controller.panel.isVisible)
-        // Wait for entrance fade-in (300ms) to settle
-        try await Task.sleep(for: .milliseconds(450))
-        XCTAssertEqual(controller.panel.alphaValue, 1.0, accuracy: 0.05)
+        XCTAssertEqual(controller.panel.alphaValue, 1.0, accuracy: 0.01, "Entrance fade-in must end at full opacity")
 
         // State transition: recording -> processing (stopRecording triggers onShowPanel)
         appState.stopRecording()
@@ -1001,5 +995,48 @@ final class FloatingBarPlacementTests: XCTestCase {
         // Panel must remain fully visible and NOT zero-reset or flash
         XCTAssertTrue(controller.panel.isVisible)
         XCTAssertEqual(controller.panel.alphaValue, 1.0, accuracy: 0.05, "Panel opacity must stay at full opacity during phase transition")
+    }
+}
+
+extension XCTestCase {
+    /// Waits for the result of an animation instead of its nominal duration,
+    /// which a busy machine can exceed. Fails after 10 seconds.
+    ///
+    /// Not for animations of a window itself (`NSAnimationContext`), such as its
+    /// opacity: they stand still while the display is asleep, so the test would
+    /// fail on a locked Mac. Use `withInstantWindowAnimations` for those.
+    @MainActor
+    func waitForAnimation(
+        _ message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        until condition: () -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !condition(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(condition(), message, file: file, line: line)
+    }
+
+    /// Makes the window animations that `body` starts take no time, so they reach
+    /// the values the code asked for even while the display is asleep.
+    @MainActor
+    func withInstantWindowAnimations(_ body: () -> Void) throws {
+        typealias SetDuration = @convention(c) (NSAnimationContext, Selector, TimeInterval) -> Void
+        let selector = #selector(setter: NSAnimationContext.duration)
+        let method = try XCTUnwrap(class_getInstanceMethod(NSAnimationContext.self, selector))
+        let original = method_getImplementation(method)
+        let setDuration = unsafeBitCast(original, to: SetDuration.self)
+        let instant: @convention(block) (NSAnimationContext, TimeInterval) -> Void = { context, _ in
+            setDuration(context, selector, 0)
+        }
+        let replacement = imp_implementationWithBlock(instant)
+        method_setImplementation(method, replacement)
+        defer {
+            method_setImplementation(method, original)
+            imp_removeBlock(replacement)
+        }
+        body()
     }
 }
